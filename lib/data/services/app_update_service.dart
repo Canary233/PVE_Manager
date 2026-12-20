@@ -122,7 +122,10 @@ class AppUpdateService {
         '-android-armv8.apk',
         '-android-armv7.apk',
       ],
-      TargetPlatform.windows => const ['-windows-x64.zip'],
+      TargetPlatform.windows => const [
+        '-windows-x64-setup.exe',
+        '-windows-x64.zip',
+      ],
       _ => const <String>[],
     };
 

@@ -1,0 +1,10 @@
+name: Setup Flutter
+description: Use the same Flutter SDK for analysis, tests, and platform builds.
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        flutter-version: '3.44.0'
+        cache: true

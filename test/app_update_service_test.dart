@@ -72,7 +72,7 @@ void main() {
   });
 
   test(
-    'selects the Windows asset and reports no update when versions match',
+    'falls back to legacy Windows ZIPs when there is no installer',
     () async {
       final service = AppUpdateService(
         client: MockClient(
@@ -89,6 +89,27 @@ void main() {
       expect(update.asset?.name, endsWith('-windows-x64.zip'));
     },
   );
+
+  test('prefers the Windows x64 installer over the legacy ZIP', () async {
+    const installer = 'pve-manager-v1.2.0-windows-x64-setup.exe';
+    const url =
+        'https://github.com/Canary233/PVE_Manager/releases/download/v1.2.0/$installer';
+    final release = releaseJson();
+    final assets = release['assets'] as List<Map<String, Object>>;
+    assets.add({'name': installer, 'browser_download_url': url, 'size': 789});
+    final service = AppUpdateService(
+      client: MockClient((_) async => http.Response(jsonEncode(release), 200)),
+      platform: TargetPlatform.windows,
+      packageInfoLoader: () async => packageInfo('1.1.9'),
+      isWeb: false,
+    );
+
+    final update = await service.checkForUpdate();
+
+    expect(update.hasUpdate, isTrue);
+    expect(update.asset?.name, installer);
+    expect(update.downloadUri, Uri.parse(url));
+  });
 
   test('follows semantic version prerelease ordering', () {
     expect(
