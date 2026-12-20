@@ -7,6 +7,33 @@ import 'package:pve_manager/l10n/generated/app_localizations.dart';
 import 'package:pve_manager/view/remote_console_screen.dart';
 
 void main() {
+  testWidgets('WebView shortcuts distinguish a chord from a modifier tap', (
+    tester,
+  ) async {
+    final runtime = _WebviewRuntime(tester);
+    addTearDown(runtime.reset);
+    await tester.pumpWidget(_screen(terminalMode: true));
+    await tester.pump();
+    await tester.tap(find.text('CTRL'));
+    await tester.pump();
+    expect(runtime.executed, isEmpty);
+    await tester.tap(find.text('CTRL'));
+    await tester.pump();
+    expect(runtime.executed.single, contains('code: "ControlLeft"'));
+    await tester.tap(find.text('ALT'));
+    await tester.tap(find.text('→'));
+    await tester.pump();
+    expect(runtime.executed, hasLength(2));
+    expect(runtime.executed.last, contains('code: "ArrowRight"'));
+    expect(runtime.executed.last, contains('ctrlKey: false'));
+    expect(runtime.executed.last, contains('altKey: true'));
+    await tester.tap(find.text('→'));
+    await tester.pump();
+    expect(runtime.executed.last, contains('altKey: false'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  });
+
   testWidgets('retry releases a partially initialized WebView', (tester) async {
     final runtime = _WebviewRuntime(tester, failFirstSetup: true);
     addTearDown(runtime.reset);
@@ -78,11 +105,12 @@ void main() {
   });
 }
 
-Widget _screen() => MaterialApp(
+Widget _screen({bool terminalMode = false}) => MaterialApp(
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   locale: const Locale('en'),
   home: RemoteConsoleScreen(
+    terminalMode: terminalMode,
     title: 'Console',
     uri: Uri.parse('https://[2001:db8::1]:8006/console'),
     authCookie: 'ticket',
@@ -121,6 +149,9 @@ class _WebviewRuntime {
           if (call.method == 'loadUrl') {
             loadedUrls.add(call.arguments as String);
           }
+          if (call.method == 'executeScript') {
+            executed.add(call.arguments as String);
+          }
           return null;
         });
         return {'textureId': id};
@@ -139,6 +170,7 @@ class _WebviewRuntime {
   final disposals = <int>[];
   final loadedUrls = <String>[];
   final scripts = <String>[];
+  final executed = <String>[];
   int initializations = 0;
 
   void _mock(

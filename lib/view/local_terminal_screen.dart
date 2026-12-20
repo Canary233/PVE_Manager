@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import 'package:pve_manager/core/l10n/l10n_extensions.dart';
+import 'package:pve_manager/core/utils/shortcut_terminal.dart';
 import 'package:pve_manager/core/utils/terminal_output_filter.dart';
 import 'package:pve_manager/data/models/node_terminal_session.dart';
 import 'package:pve_manager/data/models/pve_resource.dart';
@@ -40,7 +41,7 @@ class LocalTerminalScreen extends StatefulWidget {
 }
 
 class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
-  late final Terminal _terminal;
+  late final ShortcutTerminal _terminal;
   late final GlobalKey<TerminalViewState> _terminalViewKey;
   late final TerminalController _controller;
   late final FocusNode _focusNode;
@@ -55,8 +56,6 @@ class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
   String? _statusMessage;
   bool _disposed = false;
   bool _reconnectInFlight = false;
-  bool _ctrlLatch = false;
-  bool _altLatch = false;
   int _toastRequestId = 0;
 
   @override
@@ -72,11 +71,11 @@ class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
       }),
     );
     _focusNode = FocusNode(skipTraversal: true, canRequestFocus: false);
-    _terminal = Terminal(
-      maxLines: 10000,
+    _terminal = ShortcutTerminal(
       platform: _terminalPlatform(),
       onOutput: _sendInput,
       onResize: _sendResize,
+      onModifiersChanged: () => setState(() {}),
     );
     _resetOutputDecoder();
 
@@ -430,58 +429,19 @@ class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
       return;
     }
 
-    final ctrl = _ctrlLatch;
-    final alt = _altLatch;
-    if (ctrl || alt) {
-      setState(() {
-        _ctrlLatch = false;
-        _altLatch = false;
-      });
-    }
-
-    if (shortcut.text != null) {
-      final text = shortcut.text!;
-      if (text.length == 1) {
-        final handled = _terminal.charInput(
-          text.codeUnitAt(0),
-          ctrl: ctrl,
-          alt: alt,
-        );
-        if (!handled) {
-          _terminal.textInput(text);
-        }
-      } else {
-        _terminal.textInput(text);
-      }
-      _focusKeyboard(clearSelection: false);
-      return;
-    }
-    final key = shortcut.key;
-    if (key != null) {
-      _terminal.keyInput(key, ctrl: ctrl, alt: alt);
+    if (shortcut.text case final text?) {
+      _terminal.textInput(text);
+    } else if (shortcut.key case final key?) {
+      _terminal.keyInput(key);
     }
     _focusKeyboard(clearSelection: false);
   }
 
-  void _toggleCtrlLatch() {
+  void _tapModifier(TerminalKey key) {
     if (!_isInputEnabled) {
       return;
     }
-
-    setState(() {
-      _ctrlLatch = !_ctrlLatch;
-    });
-    _focusKeyboard(clearSelection: false);
-  }
-
-  void _toggleAltLatch() {
-    if (!_isInputEnabled) {
-      return;
-    }
-
-    setState(() {
-      _altLatch = !_altLatch;
-    });
+    _terminal.tapModifier(key);
     _focusKeyboard(clearSelection: false);
   }
 
@@ -566,6 +526,7 @@ class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
     final canRequestFocus = state == _TerminalConnectionState.connected;
     _focusNode.canRequestFocus = canRequestFocus;
     if (!canRequestFocus) {
+      _terminal.clearModifiers();
       _focusNode.unfocus();
       _hideKeyboard();
     }
@@ -662,11 +623,11 @@ class _LocalTerminalScreenState extends State<LocalTerminalScreen> {
             ),
             if (_connectionState != _TerminalConnectionState.connecting)
               _TerminalShortcutBar(
-                ctrlActive: _ctrlLatch,
-                altActive: _altLatch,
+                ctrlActive: _terminal.ctrlActive,
+                altActive: _terminal.altActive,
                 onShortcut: _sendShortcut,
-                onToggleCtrl: _toggleCtrlLatch,
-                onToggleAlt: _toggleAltLatch,
+                onToggleCtrl: () => _tapModifier(TerminalKey.controlLeft),
+                onToggleAlt: () => _tapModifier(TerminalKey.altLeft),
                 onFocusKeyboard: _focusKeyboard,
                 onToggleKeyboard: _toggleKeyboard,
               ),

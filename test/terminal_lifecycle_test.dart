@@ -8,6 +8,7 @@ import 'package:pve_manager/data/models/node_terminal_session.dart';
 import 'package:pve_manager/data/services/proxmox_client.dart';
 import 'package:pve_manager/l10n/generated/app_localizations.dart';
 import 'package:pve_manager/view/local_terminal_screen.dart';
+import 'package:pve_manager/view/terminal_visuals.dart';
 import 'package:xterm/xterm.dart';
 
 const _session = NodeTerminalSession(
@@ -17,6 +18,110 @@ const _session = NodeTerminalSession(
 );
 
 void main() {
+  testWidgets('a modifier applies to one IME, hardware or shortcut key', (
+    tester,
+  ) async {
+    final connection = await _openTerminal(tester);
+    final sent = connection.socket.sent;
+
+    await tester.tap(find.text('CTRL'));
+    await tester.pump();
+    expect(_active(tester, 'CTRL'), isTrue);
+    expect(sent, isEmpty);
+
+    // xterm reserves two leading spaces to detect soft-keyboard backspace.
+    tester.testTextInput.enterText('  c');
+    await tester.pump();
+    expect(sent, ['0:1:\x03']);
+    expect(_active(tester, 'CTRL'), isFalse);
+    tester.testTextInput.enterText('  c');
+    await tester.pump();
+    expect(sent.last, '0:1:c');
+
+    await tester.tap(find.text('ALT'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.pump();
+    expect(sent.last, '0:2:\x1bb');
+    expect(_active(tester, 'ALT'), isFalse);
+
+    await tester.tap(find.text('CTRL'));
+    await tester.tap(find.text('ALT'));
+    await tester.pump();
+    expect(_active(tester, 'CTRL'), isTrue);
+    expect(_active(tester, 'ALT'), isTrue);
+    await tester.tap(find.text('←'));
+    await tester.pump();
+    expect(sent.last, '0:6:\x1b[1;7D');
+    expect(_active(tester, 'CTRL'), isFalse);
+    expect(_active(tester, 'ALT'), isFalse);
+    await tester.tap(find.text('←'));
+    await tester.pump();
+    expect(sent.last, '0:3:\x1b[D');
+    expect(sent, hasLength(5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('tapping an armed modifier sends one standalone key event', (
+    tester,
+  ) async {
+    final connection = await _openTerminal(tester);
+    final terminal = tester
+        .widget<TerminalView>(find.byType(TerminalView))
+        .terminal;
+    final handler = _RecordingInputHandler();
+    terminal.inputHandler = handler;
+
+    for (final label in ['CTRL', 'ALT']) {
+      handler.events.clear();
+      await tester.tap(find.text(label));
+      await tester.pump(const Duration(seconds: 1));
+      expect(_active(tester, label), isTrue);
+      expect(handler.events, isEmpty);
+
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(_active(tester, label), isFalse);
+      final event = handler.events.single;
+      expect(
+        event.key,
+        label == 'CTRL' ? TerminalKey.controlLeft : TerminalKey.altLeft,
+      );
+      expect(event.ctrl || event.alt, isFalse);
+    }
+    expect(connection.socket.sent, isEmpty);
+    tester.testTextInput.enterText('  c');
+    await tester.pump();
+    expect(connection.socket.sent, ['0:1:c']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'terminal replies leave modifiers pending and paste stays literal',
+    (tester) async {
+      final connection = await _openTerminal(tester);
+      final terminal = tester
+          .widget<TerminalView>(find.byType(TerminalView))
+          .terminal;
+      await tester.tap(find.text('CTRL'));
+      connection.socket.events.add('\x1b[6n');
+      await tester.pump();
+      expect(connection.socket.sent.single, matches(r'^0:\d+:\x1b\[\d+;\d+R$'));
+      expect(_active(tester, 'CTRL'), isTrue);
+      tester.testTextInput.enterText('  ab中');
+      await tester.pump();
+      expect(connection.socket.sent.last, '0:5:\x01b中');
+      expect(_active(tester, 'CTRL'), isFalse);
+
+      await tester.tap(find.text('ALT'));
+      terminal.paste('hello');
+      await tester.pump();
+      expect(connection.socket.sent.last, '0:5:hello');
+      expect(_active(tester, 'ALT'), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('closing during session creation does not open a socket', (
     tester,
   ) async {
@@ -97,6 +202,7 @@ void main() {
         isNotNull,
       );
       first.socket.events.add(Uint8List.fromList([0xe4]));
+      await tester.tap(find.text('CTRL'));
       client.connection = Future.value(second);
 
       await tester.tap(find.byIcon(Icons.refresh_rounded));
@@ -115,6 +221,7 @@ void main() {
           .terminal;
       expect(terminal.buffer.getText(), contains('clean'));
       expect(terminal.buffer.getText(), isNot(contains('\uFFFD')));
+      expect(_active(tester, 'CTRL'), isFalse);
       expect(first.closeCalls, 1);
       await tester.pumpWidget(const SizedBox.shrink());
       await first.socket.events.close();
@@ -180,6 +287,35 @@ void main() {
       await connection.socket.events.close();
     },
   );
+}
+
+Future<_TerminalConnection> _openTerminal(WidgetTester tester) async {
+  final connection = _TerminalConnection();
+  addTearDown(connection.socket.events.close);
+  final client = _TerminalClient(connection: Future.value(connection));
+  await tester.pumpWidget(_screen(client));
+  await tester.pump();
+  connection.socket.events.add('OK');
+  await tester.pump();
+  await tester.pump();
+  connection.socket.sent.clear();
+  return connection;
+}
+
+bool _active(WidgetTester tester, String label) => tester
+    .widget<TerminalShortcutTile>(
+      find.widgetWithText(TerminalShortcutTile, label),
+    )
+    .active;
+
+class _RecordingInputHandler implements TerminalInputHandler {
+  final events = <TerminalKeyboardEvent>[];
+
+  @override
+  String? call(TerminalKeyboardEvent event) {
+    events.add(event);
+    return defaultInputHandler(event);
+  }
 }
 
 Widget _screen(ProxmoxClient client) => MaterialApp(

@@ -39,8 +39,7 @@ class RemoteConsoleActivity : Activity() {
     private lateinit var cookieDomain: String
     private var ignoreCertificateErrors = false
     private var terminalMode = false
-    private var ctrlLatch = false
-    private var altLatch = false
+    private var pendingModifiers = 0
     private var ctrlButton: TextView? = null
     private var altButton: TextView? = null
     private lateinit var loadFailedTemplate: String
@@ -323,7 +322,9 @@ class RemoteConsoleActivity : Activity() {
                     listOf(
                         ShortcutSpec("ESC") { sendKey(KeyEvent.KEYCODE_ESCAPE) },
                         ShortcutSpec("/") { sendKey(KeyEvent.KEYCODE_SLASH) },
-                        ShortcutSpec("|") { sendKey(KeyEvent.KEYCODE_BACKSLASH, KeyEvent.META_SHIFT_ON) },
+                        ShortcutSpec("|") {
+                            sendKey(KeyEvent.KEYCODE_BACKSLASH, pendingModifiers or KeyEvent.META_SHIFT_ON)
+                        },
                         ShortcutSpec("-") { sendKey(KeyEvent.KEYCODE_MINUS) },
                         ShortcutSpec("HOME") { sendKey(KeyEvent.KEYCODE_MOVE_HOME) },
                         ShortcutSpec("↑") { sendKey(KeyEvent.KEYCODE_DPAD_UP) },
@@ -337,8 +338,12 @@ class RemoteConsoleActivity : Activity() {
                 createShortcutRow(
                     listOf(
                         ShortcutSpec("TAB") { sendKey(KeyEvent.KEYCODE_TAB) },
-                        ShortcutSpec("CTRL", isToggle = true) { toggleCtrl(it) },
-                        ShortcutSpec("ALT", isToggle = true) { toggleAlt(it) },
+                        ShortcutSpec("CTRL") {
+                            tapModifier(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.META_CTRL_ON)
+                        },
+                        ShortcutSpec("ALT") {
+                            tapModifier(KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.META_ALT_ON)
+                        },
                         ShortcutSpec("←") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT) },
                         ShortcutSpec("↓") { sendKey(KeyEvent.KEYCODE_DPAD_DOWN) },
                         ShortcutSpec("→") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT) },
@@ -365,7 +370,7 @@ class RemoteConsoleActivity : Activity() {
                         setBackgroundColor(TERMINAL_SHORTCUT_BACKGROUND)
                         setPadding(dp(4), 0, dp(4), 0)
                         setOnClickListener {
-                            item.action(this)
+                            item.action()
                         }
                     }
                 if (item.label == "CTRL") {
@@ -381,44 +386,35 @@ class RemoteConsoleActivity : Activity() {
         }
     }
 
-    private fun toggleCtrl(view: TextView) {
-        ctrlLatch = !ctrlLatch
+    private fun tapModifier(keyCode: Int, modifier: Int) {
+        if ((pendingModifiers and modifier) != 0) {
+            sendKey(keyCode, modifier, upMetaState = 0)
+            return
+        }
+        pendingModifiers = pendingModifiers or modifier
         updateModifierButtons()
     }
 
-    private fun toggleAlt(view: TextView) {
-        altLatch = !altLatch
-        updateModifierButtons()
-    }
-
-    private fun sendKey(keyCode: Int, extraMetaState: Int = 0) {
+    private fun sendKey(
+        keyCode: Int,
+        metaState: Int = pendingModifiers,
+        upMetaState: Int = metaState
+    ) {
         webView.requestFocus()
-        val metaState = currentMetaState() or extraMetaState
         webView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
-        webView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, metaState))
-        clearOneShotModifiers()
-    }
-
-    private fun currentMetaState(): Int {
-        var metaState = 0
-        if (ctrlLatch) {
-            metaState = metaState or KeyEvent.META_CTRL_ON
-        }
-        if (altLatch) {
-            metaState = metaState or KeyEvent.META_ALT_ON
-        }
-        return metaState
-    }
-
-    private fun clearOneShotModifiers() {
-        ctrlLatch = false
-        altLatch = false
+        webView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, upMetaState))
+        pendingModifiers = 0
         updateModifierButtons()
     }
 
     private fun updateModifierButtons() {
-        ctrlButton?.setTextColor(if (ctrlLatch) 0xff64d2ff.toInt() else 0xfff3f0e2.toInt())
-        altButton?.setTextColor(if (altLatch) 0xff64d2ff.toInt() else 0xfff3f0e2.toInt())
+        fun color(modifier: Int) = if ((pendingModifiers and modifier) != 0) {
+            0xff64d2ff.toInt()
+        } else {
+            0xfff3f0e2.toInt()
+        }
+        ctrlButton?.setTextColor(color(KeyEvent.META_CTRL_ON))
+        altButton?.setTextColor(color(KeyEvent.META_ALT_ON))
     }
 
     private fun focusKeyboard() {
@@ -548,7 +544,6 @@ class RemoteConsoleActivity : Activity() {
 
     private data class ShortcutSpec(
         val label: String,
-        val isToggle: Boolean = false,
-        val action: (TextView) -> Unit,
+        val action: () -> Unit,
     )
 }

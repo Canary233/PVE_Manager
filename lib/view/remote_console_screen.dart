@@ -47,8 +47,7 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
   Future<void>? _controllerDisposal;
   bool _isInitialized = false;
   bool _isLoading = true;
-  bool _ctrlLatch = false;
-  bool _altLatch = false;
+  final _pendingModifiers = <_TerminalShortcut>{};
   String? _errorMessage;
 
   @override
@@ -174,6 +173,7 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _pendingModifiers.clear();
     });
 
     try {
@@ -370,12 +370,14 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
       return;
     }
 
-    final ctrlKey = _ctrlLatch;
-    final altKey = _altLatch;
-    setState(() {
-      _ctrlLatch = false;
-      _altLatch = false;
-    });
+    final standalone = _pendingModifiers.contains(shortcut);
+    final ctrlKey = standalone
+        ? shortcut == _ctrl
+        : _pendingModifiers.contains(_ctrl);
+    final altKey = standalone
+        ? shortcut == _alt
+        : _pendingModifiers.contains(_alt);
+    setState(_pendingModifiers.clear);
 
     try {
       await _controller.executeScript(
@@ -429,6 +431,8 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
       if ($emitKeyPress) {
         target.dispatchEvent(new KeyboardEvent('keypress', init));
       }
+      if (init.key === 'Control') init.ctrlKey = false;
+      if (init.key === 'Alt') init.altKey = false;
       target.dispatchEvent(new KeyboardEvent('keyup', init));
       return true;
     } catch (_) {
@@ -448,16 +452,13 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
 ''';
   }
 
-  void _toggleCtrl() {
-    setState(() {
-      _ctrlLatch = !_ctrlLatch;
-    });
-  }
-
-  void _toggleAlt() {
-    setState(() {
-      _altLatch = !_altLatch;
-    });
+  void _tapModifier(_TerminalShortcut modifier) {
+    if (!_isInitialized) return;
+    if (_pendingModifiers.contains(modifier)) {
+      unawaited(_sendTerminalShortcut(modifier));
+      return;
+    }
+    setState(() => _pendingModifiers.add(modifier));
   }
 
   @override
@@ -530,13 +531,13 @@ class _RemoteConsoleScreenState extends State<RemoteConsoleScreen> {
             ),
             if (widget.terminalMode)
               _TerminalShortcutBar(
-                ctrlActive: _ctrlLatch,
-                altActive: _altLatch,
+                ctrlActive: _pendingModifiers.contains(_ctrl),
+                altActive: _pendingModifiers.contains(_alt),
                 onShortcut: (shortcut) {
                   unawaited(_sendTerminalShortcut(shortcut));
                 },
-                onToggleCtrl: _toggleCtrl,
-                onToggleAlt: _toggleAlt,
+                onToggleCtrl: () => _tapModifier(_ctrl),
+                onToggleAlt: () => _tapModifier(_alt),
                 onFocusKeyboard: () {
                   unawaited(_focusTerminal());
                 },
@@ -643,6 +644,19 @@ class _TerminalShortcut {
   final int keyCode;
   final bool shiftKey;
 }
+
+const _ctrl = _TerminalShortcut(
+  label: 'CTRL',
+  key: 'Control',
+  code: 'ControlLeft',
+  keyCode: 17,
+);
+const _alt = _TerminalShortcut(
+  label: 'ALT',
+  key: 'Alt',
+  code: 'AltLeft',
+  keyCode: 18,
+);
 
 const _terminalShortcutRows = <List<_TerminalShortcut>>[
   <_TerminalShortcut>[
